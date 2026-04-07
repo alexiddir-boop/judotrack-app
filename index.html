@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JudoTrack</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🥋</text></svg>" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    * { margin:0; padding:0; box-sizing:border-box; }
+    body { background:#F4F6FB; font-family:'Outfit',sans-serif; }
+    ::-webkit-scrollbar { width:6px; }
+    ::-webkit-scrollbar-track { background:transparent; }
+    ::-webkit-scrollbar-thumb { background:#C5CDD8; border-radius:3px; }
+    textarea, input, select { font-family:'Outfit',sans-serif; }
+    select option { background:#fff; color:#001233; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useEffect, useCallback } = React;
+    const { createClient } = supabase;
+
+```
+const sb = createClient(
+  "https://ljyhpcitbnecxnqibacv.supabase.co",
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxqeWhwY2l0Ym5lY3hucWliYWN2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU1MDcwOTQsImV4cCI6MjA5MTA4MzA5NH0.aum386CGS6Jli5BbXOO8TZWLsflQbjIhMH5Y2oFWlZ0"
+);
+
+const C = {
+  navy:"#001B5E", navyDk:"#00124A", navyLt:"#002A8A",
+  red:"#D0021B", white:"#FFFFFF", offWhite:"#F4F6FB",
+  gold:"#C9A84C", goldLt:"#E8C96A", silver:"#9BA8B8",
+  gray:"#E8EDF5", grayDk:"#C5CDD8", text:"#001233", green:"#05944F",
+};
+
+const uid = () => ([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g,c=>(c^crypto.getRandomValues(new Uint8Array(1))[0]&15>>c/4).toString(16));
+const newCombattant = () => ({ id:uid(), prenom:"", nom:"", categorie:"", club:"", fiches:[] });
+const newFiche = () => ({ id:uid(), competition:"", date:"", lieu:"", priorites:[{id:uid(),texte:"",niveau:"haute"}], combats:[] });
+const newCombat = () => ({ id:uid(), tour:"", adversaire:"", club_adv:"", resultat:"", marque:{ippon:0,wazaari:0,yuko:0,shido:0}, concede:{ippon:0,wazaari:0,yuko:0,shido:0}, obs:[{id:uid(),theme:"Technique",plus:"",moins:"",axe:"",renforcement:""}] });
+const newObs = () => ({ id:uid(), theme:"", plus:"", moins:"", axe:"", renforcement:"" });
+const newPriorite = () => ({ id:uid(), texte:"", niveau:"haute" });
+
+const CATS=["-46kg","-50kg","-55kg","-60kg","-66kg","-73kg","-81kg","-90kg","-100kg","+100kg","-48kg","-52kg","-57kg","-63kg","-70kg","-78kg","+78kg"];
+const TOURS=["Poule","1/8","1/4 de finale","Demi-finale","Petite finale","Finale","Repêchage 1","Repêchage 2","Repêchage 3"];
+const SCORES_KEYS=["ippon","wazaari","yuko","shido"];
+const SCORE_LBL={ippon:"Ippon",wazaari:"Waza-ari",yuko:"Yuko",shido:"Shido"};
+const THEMES_SUGGEST=["Technique","Kumikata","Déplacements","Garde","Contre","Ne-waza","Mental","Physique"];
+
+// ── DB ──
+async function dbSaveCombattant(cb) {
+  await sb.from("combattants").upsert({ id:cb.id, prenom:cb.prenom, nom:cb.nom, categorie:cb.categorie, club:cb.club });
+}
+async function dbDeleteCombattant(id) { await sb.from("combattants").delete().eq("id",id); }
+async function dbSaveFiche(fiche, cbId) {
+  await sb.from("fiches").upsert({ id:fiche.id, combattant_id:cbId, competition:fiche.competition, date:fiche.date||null, lieu:fiche.lieu, priorites:fiche.priorites });
+}
+async function dbDeleteFiche(id) { await sb.from("fiches").delete().eq("id",id); }
+async function dbSaveCombat(combat, ficheId, pos) {
+  await sb.from("combats").upsert({ id:combat.id, fiche_id:ficheId, tour:combat.tour, adversaire:combat.adversaire, club_adv:combat.club_adv, resultat:combat.resultat, marque:combat.marque, concede:combat.concede, obs:combat.obs, position:pos });
+}
+async function dbDeleteCombat(id) { await sb.from("combats").delete().eq("id",id); }
+
+async function loadAll() {
+  const [{ data:cbs }, { data:fiches }, { data:combats }] = await Promise.all([
+    sb.from("combattants").select("*").order("created_at"),
+    sb.from("fiches").select("*").order("created_at"),
+    sb.from("combats").select("*").order("position"),
+  ]);
+  return (cbs||[]).map(cb => ({
+    ...cb,
+    fiches: (fiches||[]).filter(f=>f.combattant_id===cb.id).map(f => ({
+      ...f,
+      priorites: f.priorites||[{id:uid(),texte:"",niveau:"haute"}],
+      combats: (combats||[]).filter(c=>c.fiche_id===f.id).map(c => ({
+        ...c,
+        marque: c.marque||{ippon:0,wazaari:0,yuko:0,shido:0},
+        concede: c.concede||{ippon:0,wazaari:0,yuko:0,shido:0},
+        obs: c.obs||[{id:uid(),theme:"Technique",plus:"",moins:"",axe:"",renforcement:""}],
+      })),
+    })),
+  }));
+}
+
+// ── FORM HELPERS ──
+const iBase = { width:"100%", boxSizing:"border-box", background:"#fff", border:`1.5px solid ${C.grayDk}`, borderRadius:8, color:C.text, fontSize:13, padding:"7px 10px", outline:"none", fontFamily:"inherit", transition:"border-color .15s" };
+const FIn = ({ value, onChange, placeholder, type="text", small }) => (
+  <input type={type} value={value||""} onChange={onChange} placeholder={placeholder}
+    style={{ ...iBase, fontSize:small?12:13 }}
+    onFocus={e=>e.target.style.borderColor=C.navy} onBlur={e=>e.target.style.borderColor=C.grayDk} />
+);
+const FSel = ({ value, onChange, opts, placeholder, small }) => (
+  <select value={value||""} onChange={onChange}
+    style={{ ...iBase, fontSize:small?12:13, appearance:"none", cursor:"pointer", backgroundImage:`url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23001B5E'/%3E%3C/svg%3E")`, backgroundRepeat:"no-repeat", backgroundPosition:"right 9px center", paddingRight:24 }}
+    onFocus={e=>e.target.style.borderColor=C.navy} onBlur={e=>e.target.style.borderColor=C.grayDk}>
+    <option value="">{placeholder}</option>
+    {opts.map(o=><option key={o} value={o}>{o}</option>)}
+  </select>
+);
+const FLbl = ({ children }) => <div style={{ fontSize:10, fontWeight:800, color:C.silver, letterSpacing:1.5, textTransform:"uppercase", marginBottom:4 }}>{children}</div>;
+const Sect = ({ title, icon, color=C.navy, children }) => (
+  <div style={{ background:"#fff", borderRadius:14, border:`1.5px solid ${color}18`, overflow:"hidden", marginBottom:14, boxShadow:"0 2px 12px rgba(0,27,94,0.06)" }}>
+    <div style={{ padding:"10px 16px", background:`${color}08`, borderBottom:`1.5px solid ${color}15`, display:"flex", alignItems:"center", gap:7 }}>
+      <span>{icon}</span>
+      <span style={{ fontFamily:"'Bebas Neue',sans-serif", fontSize:15, letterSpacing:2, color }}>{title}</span>
+    </div>
+    <div style={{ padding:"14px 16px" }}>{children}</div>
+  </div>
+);
+
+// ── TOAST ──
+function Toast({ msg }) {
+  if (!msg) return null;
+  return <div style={{ position:"fixed", bottom:24, right:24, zIndex:9999, background:C.navy, color:"#fff", padding:"10px 18px", borderRadius:10, fontSize:13, fontWeight:600, boxShadow:"0 4px 20px rgba(0,27,94,0.4)", display:"flex", alignItems:"center", gap:8 }}>
+    <span style={{ width:8, height:8, borderRadius:"50%", background:C.green, display:"inline-block" }} />{msg}
+  </div>;
+}
+
+// ── SCORE TABLE ──
+function ScoreTable({ marque, concede, updM, updC }) {
+  const Btn = ({ onClick, ch }) => <button onClick={onClick} style={{ width:18, height:18, borderRadius:4, border:`1px solid ${C.grayDk}`, background:C.gray, cursor:"pointer", fontSize:12, fontWeight:900, color:C.text, display:"inline-flex", alignItems:"center", justifyContent:"center", padding:0 }}>{ch}</button>;
+  return (
+    <table style={{ width:"100%", borderCollapse:"collapse", fontSize:12 }}>
+      <thead><tr>
+        <th style={{ padding:"5px 10px", textAlign:"left", fontSize:10, fontWeight:800, letterSpacing:1.5, textTransform:"uppercase", color:C.silver, borderBottom:`2px solid ${C.gray}`, width:90 }}></th>
+        {SCORES_KEYS.map(k=><th key={k} style={{ padding:"5px 8px", textAlign:"center", fontSize:10, fontWeight:800, letterSpacing:1, textTransform:"uppercase", color:C.silver, borderBottom:`2px solid ${C.gray}` }}>{SCORE_LBL[k]}</th>)}
+      </tr></thead>
+      <tbody>
+        <tr>
+          <td style={{ padding:"6px 10px", fontWeight:800, fontSize:11, color:C.green, letterSpacing:.5, borderBottom:`1px solid ${C.gray}` }}>Marqué</td>
+          {SCORES_KEYS.map(k=><td key={k} style={{ padding:"4px 6px", borderBottom:`1px solid ${C.gray}`, textAlign:"center" }}>
+            <div style={{ display:"flex", alignItems:"center", justifyContent:"center", gap:3 }}>
+              <Btn ch="−" onClick={()=>updM(k,Math.max(0,(marque[k]||0)-1))} />
+              <span style={{ fontFamily:"'Bebas Neue',sans-serif", fontSize:22, color:C.green, minWidth:18, textAlign:"center", lineHeight:1 }}>{marque[k]||0}</span>
+              <Btn ch="+" onClick={()=>updM(k,(marque[k]||0)+1)} />
+            </div>
+          </td>)}
+        </tr>
+        <tr>
+          <td style={{ padding:"6px 10px", fontWeight:800, fontSize:11, color:C.red, letterSpacing:.5 }}>Concédé</td>
+          {SCORES_KEYS.map(k=><td key={k} style={{ padding:"4px 6px", textAlign:"center" }}>
+            <div style={{ display:"flex", alignItems:"center", justifyContent:"center", gap:3 }}>
+              <Btn ch="−" onClick={()=>updC(k,Math.max(0,(concede[k]||0)-1))} />
+              <span style={{ fontFamily:"'Bebas Neue',sans-serif", fontSize:22, color:C.red, minWidth:18, textAlign:"center", lineHeight:1 }}>{concede[k]||0}</span>
+              <Btn ch="+" onClick={()=>updC(k,(concede[k]||0)+1)} />
+            </div>
+          </td>)}
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
+// ── OBS ROW ──
+function ObsRow({ obs, onChange, onDelete, idx }) {
+  const upd = (k,v) => onChange({...obs,[k]:v});
+  const ta = (val, onChange, ph, bg) => <textarea value={val||""} onChange={onChange} placeholder={ph} rows={3} style={{ width:"100%", padding:"8px 10px", border:"none", background:bg, fontSize:12, color:C.text, resize:"none", outline:"none", fontFamily:"inherit", lineHeight:1.5 }} />;
+  return (
+    <div style={{ border:`1.5px solid ${C.navy}12`, borderRadius:12, overflow:"hidden", marginBottom:10 }}>
+      <div style={{ background:C.offWhite, padding:"8px 12px", display:"flex", alignItems:"center", gap:8, borderBottom:`1px solid ${C.gray}` }}>
+        <span style={{ fontSize:10, fontWeight:800, color:C.silver, letterSpacing:1.5, textTransform:"uppercase", flexShrink:0 }}>Thème</span>
+        <input list={`th-${obs.id}`} value={obs.theme||""} onChange={e=>upd("theme",e.target.value)} placeholder="Technique, Kumikata…"
+          style={{ ...iBase, flex:1, padding:"5px 9px", fontSize:12 }}
+          onFocus={e=>e.target.style.borderColor=C.navy} onBlur={e=>e.target.style.borderColor=C.grayDk} />
+        <datalist id={`th-${obs.id}`}>{THEMES_SUGGEST.map(t=><option key={t} value={t}/>)}</datalist>
+        {idx>0&&<button onClick={onDelete} style={{ background:"none", border:"none", color:C.silver, cursor:"pointer", fontSize:14, padding:"0 4px" }}>✕</button>}
+      </div>
+      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr" }}>
+        <div style={{ borderRight:`1px solid ${C.gray}` }}>
+          <div style={{ padding:"7px 10px 3px", fontSize:9, fontWeight:900, letterSpacing:1.5, color:C.green, textTransform:"uppercase", borderBottom:`1px solid ${C.gray}` }}>✓ Ce qui a bien marché</div>
+          {ta(obs.plus, e=>upd("plus",e.target.value), "Points positifs…", "#F6FFF9")}
+          <div style={{ padding:"7px 10px 3px", fontSize:9, fontWeight:900, letterSpacing:1.5, color:C.red, textTransform:"uppercase", borderTop:`1px solid ${C.gray}`, borderBottom:`1px solid ${C.gray}` }}>✗ Ce qui n'a pas marché</div>
+          {ta(obs.moins, e=>upd("moins",e.target.value), "Points négatifs…", "#FFF8F8")}
+        </div>
+        <div>
+          <div style={{ padding:"7px 10px 3px", fontSize:9, fontWeight:900, letterSpacing:1.5, color:C.navy, textTransform:"uppercase", borderBottom:`1px solid ${C.gray}` }}>🎯 Axe d'amélioration</div>
+          {ta(obs.axe, e=>upd("axe",e.target.value), "Ce qu'il faut travailler…", "#F4F6FB")}
+          <div style={{ padding:"7px 10px 3px", fontSize:9, fontWeight:900, letterSpacing:1.5, color:C.navy, textTransform:"uppercase", borderTop:`1px solid ${C.gray}`, borderBottom:`1px solid ${C.gray}` }}>💪 Renforcer le point fort</div>
+          {ta(obs.renforcement, e=>upd("renforcement",e.target.value), "Comment consolider…", "#F4F6FB")}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── COMBAT CARD ──
+function CombatCard({ combat, index, onChange, onDelete }) {
+  const [open, setOpen] = useState(true);
+  const upd = (k,v) => onChange({...combat,[k]:v});
+  const updScore = (side,k,v) => onChange({...combat,[side]:{...combat[side],[k]:v}});
+  const updObs = (id,data) => onChange({...combat, obs:combat.obs.map(o=>o.id===id?data:o)});
+  const resColor = { victoire:C.green, defaite:C.red };
+  const resLabel = { victoire:"VICTOIRE", defaite:"DÉFAITE" };
+  return (
+    <div style={{ borderRadius:14, overflow:"hidden", marginBottom:14, border:`2px solid ${C.navy}18`, boxShadow:open?"0 4px 20px rgba(0,27,94,0.1)":"0 1px 6px rgba(0,27,94,0.06)", background:"#fff" }}>
+      <div onClick={()=>setOpen(o=>!o)} style={{ background:`linear-gradient(135deg,${C.navy},${C.navyLt})`, padding:"12px 16px", cursor:"pointer", userSelect:"none", display:"flex", alignItems:"center", gap:10 }}>
+        <div style={{ width:32, height:32, borderRadius:8, flexShrink:0, background:"rgba(255,255,255,0.15)", border:"1.5px solid rgba(255,255,255,0.25)", display:"flex", alignItems:"center", justifyContent:"center", fontFamily:"'Bebas Neue',sans-serif", fontSize:18, color:"#fff" }}>{index+1}</div>
+        <div style={{ flex:1, minWidth:0 }}>
+          <div style={{ fontFamily:"'Bebas Neue',sans-serif", fontSize:17, color:"#fff", letterSpacing:1, lineHeight:1.1, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
+            {combat.tour||"Tour —"}&nbsp;<span style={{ color:C.goldLt }}>vs {combat.adversaire||"Adversaire"}</span>
+            {combat.club_adv&&<span style={{ color:"rgba(255,255,255,0.45)", fontSize:12 }}> · {combat.club_adv}</span>}
+          </div>
+          {combat.resultat&&<span style={{ fontFamily:"'Bebas Neue',sans-serif", fontSize:11, letterSpacing:2, color:"#fff", background:resColor[combat.resultat], padding:"2px 9px", borderRadius:20, display:"inline-block", marginTop:3 }}>{resLabel[combat.resultat]}</span>}
+        </div>
+        <div style={{ display:"flex", gap:8, flexShrink:0, fontFamily:"'Bebas Neue',sans-serif", fontSize:13 }}>
+          {SCORES_KEYS.map(k=>{ const m=combat.marque?.[k]||0,cc=combat.concede?.[k]||0; return (m>0||cc>0)?<span key={k} style={{ color:"rgba(255,255,255,0.85)" }}>{SCORE_LBL[k][0]}&thinsp;<span style={{color:"#80f0aa"}}>{m}</span><span style={{color:"rgba(255,255,255,0.35)"}}>–</span><span style={{color:"#f4a0a0"}}>{cc}</span></span>:null; })}
+        </div>
+        <button onClick={e=>{e.stopPropagation();if(window.confirm("Supprimer ce combat ?"))onDelete();}} style={{ background:"rgba(255,255,255,0.1)", border:"none", color:"rgba(255,255,255,0.5)", cursor:"pointer", width:26, height:26, borderRadius:6, flexShrink:0, fontSize:13 }}>✕</button>
+        <span style={{ color:"rgba(255,255,255,0.4)", fontSize:12, display:"block", transition:"transform .2s", transform:open?"rotate(180deg)":"rotate(0deg)" }}>▼</span>
+      </div>
+      {open&&<div style={{ padding:"16px" }}>
+        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:10, marginBottom:12 }}>
+          <div><FLbl>Tour</FLbl><FSel value={combat.tour} onChange={e=>upd("tour",e.target.value)} opts={TOURS} placeholder="Tour…" small /></div>
+          <div><FLbl>Adversaire</FLbl><FIn value={combat.adversaire} onChange={e=>upd("adversaire",e.target.value)} placeholder="Nom" small /></div>
+          <div><FLbl>Club adv.</FLbl><FIn value={combat.club_adv} onChange={e=>upd("club_adv",e.target.value)} placeholder="Club" small /></div>
+        </div>
+        <div style={{ marginBottom:14 }}>
+          <FLbl>Résultat</FLbl>
+          <div style={{ display:"flex", gap:8 }}>
+            {[{v:"victoire",l:"Victoire",c:C.green},{v:"defaite",l:"Défaite",c:C.red}].map(r=>(
+              <button key={r.v} onClick={()=>upd("resultat",r.v)} style={{ padding:"6px 18px", borderRadius:20, cursor:"pointer", fontWeight:700, fontSize:12, fontFamily:"inherit", border:`2px solid ${r.c}`, background:combat.resultat===r.v?r.c:"transparent", color:combat.resultat===r.v?"#fff":r.c, transition:"all .15s" }}>{r.l}</button>
+            ))}
+          </div>
+        </div>
+        <Sect title="Scores" icon="📊" color={C.navy}>
+          <ScoreTable marque={combat.marque||{}} concede={combat.concede||{}} updM={(k,v)=>updScore("marque",k,v)} updC={(k,v)=>updScore("concede",k,v)} />
+        </Sect>
+        <div>
+          <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:8 }}>
+            <div style={{ fontFamily:"'Bebas Neue',sans-serif", fontSize:15, letterSpacing:2, color:C.navy }}>📋 OBSERVATIONS</div>
+            <button onClick={()=>onChange({...combat, obs:[...combat.obs, newObs()]})} style={{ background:"transparent", border:`1.5px solid ${C.navy}44`, color:C.navy, padding:"4px 12px", borderRadius:8, cursor:"pointer", fontSize:11, fontWeight:700, fontFamily:"inherit" }}>+ Thème</button>
+          </div>
+          {(combat.obs||[]).map((o,i)=><ObsRow key={o.id} obs={o} idx={i} onChange={data=>updObs(o.id,data)} onDelete={()=>onChange({...combat, obs:combat.obs.filter(x=>x.id!==o.id)})} />)}
+        </div>
+      </div>}
+    </div>
+  );
+}
+
+// ── PRIORITÉS ──
+function PrioritesBlock({ priorites, onChange }) {
+  const nivColor = { haute:C.red, moyenne:"#E8790A", basse:C.green };
+  return (
+    <Sect title="Axes de Travail Prioritaires" icon="🎯" color={C.red}>
+      <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
+        {priorites.map((p,i)=>(
+          <div key={p.id} style={{ display:"flex", alignItems:"center", gap:8 }}>
+            <div style={{ width:24, height:24, borderRadius:"50%", flexShrink:0, background:nivColor[p.niveau]||C.navy, display:"flex", alignItems:"center", justifyContent:"center", fontFamily:"'Bebas Neue',sans-serif", fontSize:13, color:"#fff" }}>{i+1}</div>
+            <input value={p.texte||""} onChange={e=>onChange(priorites.map(x=>x.id===p.id?{...x,texte:e.target.value}:x))} placeholder="Décrire l'axe…"
+              style={{ ...iBase, flex:1 }} onFocus={e=>e.target.style.borderColor=C.navy} onBlur={e=>e.target.style.borderColor=C.grayDk} />
+            <select value={p.niveau||"haute"} onChange={e=>onChange(priorites.map(x=>x.id===p.id?{...x,niveau:e.target.value}:x))}
+              style={{ ...iBase, width:130, fontSize:12, appearance:"none", backgroundImage:`url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23001B5E'/%3E%3C/svg%3E")`, backgroundRepeat:"no-repeat", backgroundPosition:"right 8px center", paddingRight:22, color:nivColor[p.niveau], fontWeight:700 }}
+              onFocus={e=>e.target.style.borderColor=C.navy} onBlur={e=>e.target.style.borderColor=C.grayDk}>
+              <option value="haute">🔴 Haute</option>
+              <option value="moyenne">🟡 Moyenne</option>
+              <option value="basse">🟢 Basse</option>
+            </select>
+            {priorites.length>1&&<button onClick={()=>onChange(priorites.filter(x=>x.id!==p.id))} style={{ background:"none", border:"none", color:C.silver, cursor:"pointer", fontSize:16, padding:"0 4px" }}>✕</button>}
+          </div>
+        ))}
+        <button onClick={()=>onChange([...priorites, newPriorite()])} style={{ alignSelf:"flex-start", background:"transparent", border:`1.5px dashed ${C.red}66`, color:C.red, padding:"6px 14px", borderRadius:8, cursor:"pointer", fontSize:12, fontWeight:700, fontFamily:"inherit", marginTop:2 }}>+ Ajouter un axe</button>
+      </div>
+    </Sect>
+  );
+}
+
+// ── CARTE COMBATTANT ──
+function CombattantCard({ cb, onClick, onDelete }) {
+  const allC=cb.fiches.flatMap(f=>f.combats);
+  const v=allC.filter(c=>c.resultat==="victoire").length;
+  const d=allC.filter(c=>c.resultat==="defaite").length;
+  const n=allC.length;
+  const rate=n?Math.round(v/n*100):0;
+  return (
+    <div onClick={onClick} style={{ width:220, borderRadius:18, overflow:"hidden", cursor:"pointer", flexShrink:0, background:`linear-gradient(160deg,${C.navy},${C.navyDk})`, border:`3px solid ${C.gold}`, boxShadow:"0 8px 32px rgba(0,27,94,0.3)", transition:"transform .2s, box-shadow .2s", position:"relative" }}
+      onMouseEnter={e=>{e.currentTarget.style.transform="translateY(-4px) rotate(-0.5deg)";e.currentTarget.style.boxShadow="0 16px 48px rgba(0,27,94,0.45)";}}
+      onMouseLeave={e=>{e.currentTarget.style.transform="none";e.currentTarget.style.boxShadow="0 8px 32px rgba(0,27,94,0.3)";}}>
+      <div style={{ display:"flex", height:6 }}>{[C.navy,"#fff",C.red].map((c,i)=><div key={i} style={{ flex:1, background:c }} />)}</div>
+      <div style={{ padding:"12px 14px 6px", display:"flex", justifyContent:"space-between", alignItems:"flex-start" }}>
+        <div>
+          <div style={{ fontSize:9, fontWeight:800, letterSpacing:2, color:C.gold, textTransform:"uppercase" }}>France Judo</div>
+          <div style={{ fontFamily:"'Bebas Neue',sans-serif", fontSize:24, color:"#fff", letterSpacing:1, lineHeight:1.1, marginTop:2 }}>{cb.prenom||<span style={{color:"rgba(255,255,255,0.25)"}}>Prénom</span>}</div>
+          <div style={{ fontFamily:"'Bebas Neue',sans-serif", fontSize:19, color:C.goldLt, letterSpacing:2, lineHeight:1 }}>{cb.nom||<span style={{color:"rgba(255,255,255,0.2)"}}>NOM</span>}</div>
+        </div>
+        <button onClick={e=>{e.stopPropagation();if(window.confirm("Supprimer ?"))onDelete();}} style={{ background:"rgba(255,255,255,0.1)", border:"none", color:"rgba(255,255,255,0.35)", width:24, height:24, borderRadius:6, cursor:"pointer", fontSize:12 }}>✕</button>
+      </div>
+      <div style={{ margin:"4px 14px 0", borderRadius:12, height:100, background:"rgba(255,255,255,0.05)", border:"1px solid rgba(255,255,255,0.1)", display:"flex", alignItems:"center", justifyContent:"center", fontSize:48 }}>🥋</div>
+      <div style={{ padding:"10px 14px 12px" }}>
+        <div style={{ display:"flex", gap:5, flexWrap:"wrap", marginBottom:8 }}>
+          {cb.categorie&&<span style={{ background:C.red, color:"#fff", fontSize:10, fontWeight:800, padding:"2px 8px", borderRadius:20 }}>{cb.categorie}</span>}
+          {cb.club&&<span style={{ background:"rgba(255,255,255,0.12)", color:"rgba(255,255,255,0.8)", fontSize:10, fontWeight:600, padding:"2px 8px", borderRadius:20 }}>{cb.club}</span>}
+        </div>
+        <div style={{ fontSize:10, color:"rgba(255,255,255,0.45)", marginBottom:8 }}>📁 {cb.fiches.length} compétition{cb.fiches.length!==1?"s":""}</div>
+        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:4, borderTop:"1px solid rgba(255,255,255,0.1)", paddingTop:8 }}>
+          {[{l:"Combats",v:n,c:C.gold},{l:"Victoires",v,c:C.green},{l:"Défaites",v:d,c:C.red}].map(s=>(
+            <div key={s.l} style={{ textAlign:"center" }}>
+              <div style={{ fontFamily:"'Bebas Neue',sans-serif", fontSize:22, color:s.c, lineHeight:1 }}>{s.v}</div>
+              <div style={{ fontSize:8, color:"rgba(255,255,255,0.35)", letterSpacing:.5, textTransform:"uppercase" }}>{s.l}</div>
+            </div>
+          ))}
+        </div>
+        {n>0&&<div style={{ marginTop:8 }}>
+          <div style={{ display:"flex", justifyContent:"space-between", marginBottom:2 }}>
+            <span style={{ fontSize:8, color:"rgba(255,255,255,0.35)", letterSpacing:1 }}>WIN RATE</span>
+            <span style={{ fontSize:9, color:C.goldLt, fontWeight:700 }}>{rate}%</span>
+          </div>
+          <div style={{ height:4, borderRadius:2, background:"rgba(255,255,255,0.08)", overflow:"hidden" }}>
+            <div style={{ height:"100%", width:`${rate}%`, background:`linear-gradient(90deg,${C.green},${C.goldLt})`, borderRadius:2 }} />
+          </div>
+        </div>}
+      </div>
+      <div style={{ height:4, background:`linear-gradient(90deg,${C.gold},${C.goldLt},${C.gold})` }} />
+    </div>
+  );
+}
+
+// ── FICHE VIEW ──
+function FicheView({ cb, fiche, onUpdate, onDelete, onBack, toast }) {
+  const upd = (k,v) => onUpdate({...fiche,[k]:v});
+  const v=fiche.combats.filter(c=>c.resultat==="victoire").length;
+  const d=fiche.combats.filter(c=>c.resultat==="defaite").length;
+  return (
+    <div>
+      <button onClick={onBack} style={{ background:"transparent", border:`1.5px solid ${C.navy}44`, color:C.navy, padding:"7px 16px", borderRadius:8, cursor:"pointer", fontSize:13, fontFamily:"inherit", fontWeight:600, marginBottom:24, display:"flex", alignItems:"center", gap:6 }}>← {cb.prenom} {cb.nom}</button>
+      <div style={{ background:`linear-gradient(135deg,${C.navy},${C.navyLt})`, borderRadius:14, padding:"20px 24px", marginBottom:14, boxShadow:`0 4px 20px ${C.navy}33`, position:"relative", overflow:"hidden" }}>
+        <div style={{ position:"absolute", top:0, left:0, right:0, height:4, display:"flex" }}>
+          {[C.navy,"#fff",C.red].map((c,i)=><div key={i} style={{ flex:1, background:c }} />)}
+        </div>
+        <div style={{ display:"grid", gridTemplateColumns:"1fr auto auto", gap:0, alignItems:"center" }}>
+          <div>
+            <div style={{ fontSize:10, fontWeight:800, letterSpacing:2, color:"rgba(255,255,255,0.45)", textTransform:"uppercase", marginBottom:4 }}>Compétition</div>
+            <input value={fiche.competition||""} onChange={e=>upd("competition",e.target.value)} placeholder="Nom de la compétition…"
+              style={{ background:"transparent", border:"none", borderBottom:"1.5px solid rgba(255,255,255,0.25)", color:"#fff", fontSize:22, fontFamily:"'Bebas Neue',sans-serif", letterSpacing:1, outline:"none", width:"100%", padding:"2px 0" }} />
+          </div>
+          <div style={{ marginLeft:28, textAlign:"center" }}>
+            <div style={{ fontSize:10, fontWeight:800, letterSpacing:2, color:"rgba(255,255,255,0.45)", textTransform:"uppercase", marginBottom:4 }}>Date</div>
+            <input type="date" value={fiche.date||""} onChange={e=>upd("date",e.target.value)}
+              style={{ background:"rgba(255,255,255,0.1)", border:"1.5px solid rgba(255,255,255,0.2)", borderRadius:8, color:"#fff", fontSize:13, fontFamily:"inherit", padding:"5px 10px", outline:"none", colorScheme:"dark" }} />
+          </div>
+          <div style={{ marginLeft:16, textAlign:"center" }}>
+            <div style={{ fontSize:10, fontWeight:800, letterSpacing:2, color:"rgba(255,255,255,0.45)", textTransform:"uppercase", marginBottom:4 }}>Lieu</div>
+            <input value={fiche.lieu||""} onChange={e=>upd("lieu",e.target.value)} placeholder="Ville…"
+              style={{ background:"rgba(255,255,255,0.1)", border:"1.5px solid rgba(255,255,255,0.2)", borderRadius:8, color:"#fff", fontSize:13, fontFamily:"inherit", padding:"5px 10px", outline:"none", width:120 }} />
+          </div>
+        </div>
+        <div style={{ marginTop:10, display:"flex", alignItems:"center", gap:8, flexWrap:"wrap" }}>
+          <span style={{ fontSize:12, color:"rgba(255,255,255,0.55)" }}>🥋 {cb.prenom} {cb.nom}</span>
+          {cb.categorie&&<span style={{ background:C.red, color:"#fff", fontSize:10, fontWeight:800, padding:"1px 7px", borderRadius:20 }}>{cb.categorie}</span>}
+          {cb.club&&<span style={{ color:"rgba(255,255,255,0.4)", fontSize:11 }}>· {cb.club}</span>}
+          <button onClick={()=>onUpdate(fiche)} style={{ marginLeft:"auto", background:"rgba(255,255,255,0.15)", border:"1.5px solid rgba(255,255,255,0.3)", color:"#fff", padding:"5px 14px", borderRadius:8, cursor:"pointer", fontSize:12, fontWeight:700, fontFamily:"inherit" }}>💾 Sauvegarder</button>
+        </div>
+      </div>
+      <PrioritesBlock priorites={fiche.priorites||[]} onChange={v=>upd("priorites",v)} />
+      <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:14 }}>
+        <div style={{ display:"flex", alignItems:"center", gap:10 }}>
+          <div style={{ fontFamily:"'Bebas Neue',sans-serif", fontSize:24, letterSpacing:2, color:C.navy }}>COMBATS</div>
+          <div style={{ display:"flex", gap:6 }}>
+            {[{v:fiche.combats.length,l:"total",c:C.navy},{v,l:"V",c:C.green},{v:d,l:"D",c:C.red}].map(s=>(
+              <span key={s.l} style={{ background:`${s.c}12`, border:`1.5px solid ${s.c}28`, color:s.c, fontFamily:"'Bebas Neue',sans-serif", fontSize:16, padding:"2px 10px", borderRadius:20, letterSpacing:1 }}>{s.v} {s.l}</span>
+            ))}
+          </div>
+        </div>
+        <button onClick={()=>onUpdate({...fiche, combats:[...fiche.combats, newCombat()]})} style={{ background:`linear-gradient(135deg,${C.navy},${C.navyLt})`, border:"none", color:"#fff", padding:"9px 20px", borderRadius:10, cursor:"pointer", fontWeight:700, fontSize:13, fontFamily:"inherit", boxShadow:`0 4px 14px ${C.navy}44` }}>+ Ajouter un combat</button>
+      </div>
+      {fiche.combats.length===0?(
+        <div style={{ textAlign:"center", padding:"48px 0", color:C.silver, border:`2px dashed ${C.grayDk}`, borderRadius:14, background:C.offWhite }}>
+          <div style={{ fontSize:40, marginBottom:8 }}>🥋</div>
+          <div style={{ fontWeight:700, fontSize:15, color:C.text }}>Aucun combat</div>
+        </div>
+      ):(
+        fiche.combats.map((c,i)=><CombatCard key={c.id} combat={c} index={i}
+          onChange={data=>onUpdate({...fiche, combats:fiche.combats.map(x=>x.id===c.id?data:x)})}
+          onDelete={async()=>{ onUpdate({...fiche, combats:fiche.combats.filter(x=>x.id!==c.id)}); await dbDeleteCombat(c.id); }} />)
+      )}
+      <div style={{ marginTop:20, paddingTop:16, borderTop:`2px solid ${C.gray}`, display:"flex", justifyContent:"flex-end" }}>
+        <button onClick={()=>{if(window.confirm("Supprimer cette fiche ?"))onDelete();}} style={{ background:"transparent", border:`1.5px solid ${C.red}55`, color:C.red, padding:"7px 16px", borderRadius:8, cursor:"pointer", fontSize:13, fontFamily:"inherit", fontWeight:600 }}>🗑 Supprimer</button>
+      </div>
+    </div>
+  );
+}
+
+// ── VUE COMBATTANT ──
+function CombattantView({ cb, onUpdate, onBack, toast }) {
+  const [ficheId, setFicheId] = useState(null);
+  const upd = async (k,v) => { const u={...cb,[k]:v}; onUpdate(u); await dbSaveCombattant(u); };
+  const addFiche = async () => { const f=newFiche(); const u={...cb,fiches:[...cb.fiches,f]}; onUpdate(u); await dbSaveFiche(f,cb.id); setFicheId(f.id); };
+  const updFiche = async (data) => {
+    const u={...cb,fiches:cb.fiches.map(f=>f.id===data.id?data:f)};
+    onUpdate(u);
+    await dbSaveFiche(data,cb.id);
+    for(let i=0;i<data.combats.length;i++) await dbSaveCombat(data.combats[i],data.id,i);
+    toast("Sauvegardé ✓");
+  };
+  const delFiche = async (id) => { onUpdate({...cb,fiches:cb.fiches.filter(f=>f.id!==id)}); await dbDeleteFiche(id); setFicheId(null); };
+  const fiche=cb.fiches.find(f=>f.id===ficheId);
+  if(fiche) return <FicheView cb={cb} fiche={fiche} onUpdate={updFiche} onDelete={()=>delFiche(fiche.id)} onBack={()=>setFicheId(null)} toast={toast} />;
+  const allC=cb.fiches.flatMap(f=>f.combats);
+  const v=allC.filter(c=>c.resultat==="victoire").length, d=allC.filter(c=>c.resultat==="defaite").length;
+  return (
+    <div>
+      <button onClick={onBack} style={{ background:"transparent", border:`1.5px solid ${C.navy}44`, color:C.navy, padding:"7px 16px", borderRadius:8, cursor:"pointer", fontSize:13, fontFamily:"inherit", fontWeight:600, marginBottom:24, display:"flex", alignItems:"center", gap:6 }}>← Tous les combattants</button>
+      <div style={{ display:"flex", gap:24, marginBottom:24, alignItems:"flex-start", flexWrap:"wrap" }}>
+        <CombattantCard cb={cb} onClick={()=>{}} onDelete={()=>{}} />
+        <div style={{ flex:1, minWidth:280, background:"#fff", borderRadius:14, border:`2px solid ${C.navy}18`, padding:"18px", boxShadow:"0 4px 20px rgba(0,27,94,0.07)" }}>
+          <div style={{ fontFamily:"'Bebas Neue',sans-serif", fontSize:17, letterSpacing:2, color:C.navy, marginBottom:14, display:"flex", alignItems:"center", gap:8 }}>
+            <span style={{ width:4, height:20, background:C.red, borderRadius:2, display:"inline-block" }} /> PROFIL
+          </div>
+          <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:10 }}>
+            <div><FLbl>Prénom</FLbl><FIn value={cb.prenom} onChange={e=>upd("prenom",e.target.value)} placeholder="Prénom" /></div>
+            <div><FLbl>Nom</FLbl><FIn value={cb.nom} onChange={e=>upd("nom",e.target.value)} placeholder="Nom" /></div>
+            <div><FLbl>Catégorie</FLbl><FSel value={cb.categorie} onChange={e=>upd("categorie",e.target.value)} opts={CATS} placeholder="Poids…" /></div>
+            <div><FLbl>Club</FLbl><FIn value={cb.club} onChange={e=>upd("club",e.target.value)} placeholder="Club" /></div>
+          </div>
+          {allC.length>0&&<div style={{ marginTop:14, paddingTop:14, borderTop:`1.5px solid ${C.gray}`, display:"flex", gap:10 }}>
+            {[{l:"Combats",v:allC.length,c:C.navy},{l:"Victoires",v,c:C.green},{l:"Défaites",v:d,c:C.red}].map(s=>(
+              <div key={s.l} style={{ flex:1, textAlign:"center", background:`${s.c}0A`, border:`1.5px solid ${s.c}20`, borderRadius:10, padding:"8px 4px" }}>
+                <div style={{ fontFamily:"'Bebas Neue',sans-serif", fontSize:26, color:s.c, lineHeight:1 }}>{s.v}</div>
+                <div style={{ fontSize:10, color:C.silver, marginTop:2 }}>{s.l}</div>
+              </div>
+            ))}
+          </div>}
+        </div>
+      </div>
+      <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:14 }}>
+        <div style={{ fontFamily:"'Bebas Neue',sans-serif", fontSize:24, letterSpacing:2, color:C.navy }}>📁 COMPÉTITIONS <span style={{ background:`${C.navy}12`, color:C.navy, fontSize:16, padding:"2px 10px", borderRadius:20 }}>{cb.fiches.length}</span></div>
+        <button onClick={addFiche} style={{ background:`linear-gradient(135deg,${C.navy},${C.navyLt})`, border:"none", color:"#fff", padding:"9px 20px", borderRadius:10, cursor:"pointer", fontWeight:700, fontSize:13, fontFamily:"inherit", boxShadow:`0 4px 14px ${C.navy}44` }}>+ Nouvelle compétition</button>
+      </div>
+      {cb.fiches.length===0?(
+        <div style={{ textAlign:"center", padding:"48px 0", color:C.silver, border:`2px dashed ${C.grayDk}`, borderRadius:14, background:C.offWhite }}>
+          <div style={{ fontSize:40, marginBottom:8 }}>📋</div><div style={{ fontWeight:700, fontSize:15, color:C.text }}>Aucune compétition</div>
+        </div>
+      ):(
+        <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(260px,1fr))", gap:12 }}>
+          {cb.fiches.map(f=>{
+            const fv=f.combats.filter(c=>c.resultat==="victoire").length, fd=f.combats.filter(c=>c.resultat==="defaite").length;
+            return <div key={f.id} onClick={()=>setFicheId(f.id)} style={{ background:"#fff", borderRadius:14, border:`2px solid ${C.navy}15`, padding:"16px", cursor:"pointer", boxShadow:"0 2px 10px rgba(0,27,94,0.06)", transition:"all .2s" }}
+              onMouseEnter={e=>{e.currentTarget.style.transform="translateY(-2px)";e.currentTarget.style.borderColor=`${C.navy}44`;}}
+              onMouseLeave={e=>{e.currentTarget.style.transform="none";e.currentTarget.style.borderColor=`${C.navy}15`;}}>
+              <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:8 }}>
+                <div>
+                  <div style={{ fontFamily:"'Bebas Neue',sans-serif", fontSize:17, color:C.navy, letterSpacing:1 }}>{f.competition||<span style={{color:C.silver}}>Compétition</span>}</div>
+                  {(f.date||f.lieu)&&<div style={{ fontSize:11, color:C.silver, marginTop:3 }}>{f.date&&new Date(f.date).toLocaleDateString("fr-FR",{day:"numeric",month:"short",year:"numeric"})}{f.lieu&&` · ${f.lieu}`}</div>}
+                </div>
+                <button onClick={e=>{e.stopPropagation();if(window.confirm("Supprimer ?"))delFiche(f.id);}} style={{ background:"none", border:"none", color:C.silver, cursor:"pointer", fontSize:14 }}>✕</button>
+              </div>
+              <div style={{ display:"flex", gap:6, alignItems:"center" }}>
+                <span style={{ fontSize:11, color:C.silver }}>{f.combats.length} combat{f.combats.length!==1?"s":""}</span>
+                {f.combats.length>0&&<><span style={{ background:`${C.green}18`, color:C.green, fontSize:11, fontWeight:700, padding:"2px 8px", borderRadius:20 }}>{fv}V</span><span style={{ background:`${C.red}18`, color:C.red, fontSize:11, fontWeight:700, padding:"2px 8px", borderRadius:20 }}>{fd}D</span></>}
+              </div>
+              {f.priorites?.some(p=>p.texte)&&<div style={{ marginTop:8, paddingTop:8, borderTop:`1px solid ${C.gray}` }}>
+                <div style={{ fontSize:10, color:C.red, fontWeight:800, letterSpacing:1, textTransform:"uppercase", marginBottom:4 }}>🎯 Priorités</div>
+                {f.priorites.filter(p=>p.texte).slice(0,2).map(p=><div key={p.id} style={{ fontSize:11, color:C.text, display:"flex", alignItems:"center", gap:5, marginBottom:2 }}>
+                  <span style={{ width:6, height:6, borderRadius:"50%", flexShrink:0, background:{haute:C.red,moyenne:"#E8790A",basse:C.green}[p.niveau] }} />{p.texte}
+                </div>)}
+              </div>}
+            </div>;
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── APP ──
+function App() {
+  const [combattants, setCombattants] = useState([]);
+  const [selId, setSelId] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [toastMsg, setToastMsg] = useState("");
+  const toast = useCallback((msg)=>{ setToastMsg(msg); setTimeout(()=>setToastMsg(""),2000); },[]);
+  useEffect(()=>{ loadAll().then(data=>{ setCombattants(data); setLoading(false); }); },[]);
+  const create = async () => { const cb=newCombattant(); setCombattants(p=>[...p,cb]); setSelId(cb.id); await dbSaveCombattant(cb); };
+  const updCb = (data) => setCombattants(p=>p.map(cb=>cb.id===data.id?data:cb));
+  const delCb = async (id) => { setCombattants(p=>p.filter(cb=>cb.id!==id)); if(selId===id)setSelId(null); await dbDeleteCombattant(id); };
+  const current=combattants.find(cb=>cb.id===selId);
+
+  if(loading) return <div style={{ minHeight:"100vh", background:C.offWhite, display:"flex", alignItems:"center", justifyContent:"center", flexDirection:"column", gap:16 }}>
+    <div style={{ fontFamily:"'Bebas Neue',sans-serif", fontSize:32, letterSpacing:4, color:C.navy }}>JUDOTRACK</div>
+    <div style={{ fontSize:13, color:C.silver }}>Chargement…</div>
+    <div style={{ width:36, height:36, border:`3px solid ${C.gray}`, borderTop:`3px solid ${C.navy}`, borderRadius:"50%", animation:"spin 0.8s linear infinite" }} />
+  </div>;
+
+  return <>
+    <Toast msg={toastMsg} />
+    <div style={{ minHeight:"100vh", background:C.offWhite }}>
+      <div style={{ height:56, background:`linear-gradient(90deg,${C.navy},${C.navyLt})`, display:"flex", alignItems:"center", padding:"0 28px", gap:14, boxShadow:`0 2px 16px ${C.navy}55`, position:"sticky", top:0, zIndex:200 }}>
+        <div style={{ display:"flex", alignItems:"center", gap:8, cursor:"pointer" }} onClick={()=>setSelId(null)}>
+          <div style={{ display:"flex", height:22, gap:2 }}>{[C.navy,"#fff",C.red].map((c,i)=><div key={i} style={{ width:6, height:22, background:c, borderRadius:2 }} />)}</div>
+          <span style={{ fontFamily:"'Bebas Neue',sans-serif", fontSize:22, letterSpacing:3, color:"#fff", marginLeft:4 }}>JUDOTRACK</span>
+        </div>
+        {current&&<><span style={{ color:"rgba(255,255,255,0.25)", fontSize:18 }}>›</span><span style={{ fontFamily:"'Bebas Neue',sans-serif", fontSize:16, letterSpacing:1, color:C.goldLt }}>{(`${current.prenom} ${current.nom}`).trim()||"Nouveau combattant"}</span></>}
+      </div>
+      <div style={{ maxWidth:1020, margin:"0 auto", padding:"32px 24px" }}>
+        {!selId?(
+          <>
+            <div style={{ marginBottom:28 }}>
+              <h1 style={{ fontFamily:"'Bebas Neue',sans-serif", fontSize:44, letterSpacing:3, color:C.navy, lineHeight:1, marginBottom:6 }}>Fiches Post-<span style={{ color:C.red }}>Compétition</span></h1>
+              <p style={{ color:C.silver, fontSize:14 }}>Un dossier par combattant — toutes les compétitions archivées, combat par combat</p>
+            </div>
+            <button onClick={create} style={{ display:"flex", alignItems:"center", justifyContent:"center", gap:8, width:"100%", padding:"16px", borderRadius:14, background:"transparent", border:`2px dashed ${C.navy}44`, color:C.navy, fontSize:15, fontWeight:700, fontFamily:"inherit", cursor:"pointer", marginBottom:28, transition:"all .2s" }}
+              onMouseEnter={e=>{e.target.style.background=`${C.navy}08`;e.target.style.borderColor=C.navy;}}
+              onMouseLeave={e=>{e.target.style.background="transparent";e.target.style.borderColor=`${C.navy}44`;}}>
+              <span style={{ width:30, height:30, borderRadius:8, background:`linear-gradient(135deg,${C.navy},${C.navyLt})`, display:"flex", alignItems:"center", justifyContent:"center", color:"#fff", fontSize:18 }}>+</span>
+              Créer un dossier combattant
+            </button>
+            {combattants.length===0?(
+              <div style={{ textAlign:"center", padding:"60px 0", color:C.silver }}>
+                <div style={{ fontSize:52, marginBottom:12 }}>📋</div>
+                <div style={{ fontSize:17, fontWeight:700, color:C.text, marginBottom:6 }}>Aucun dossier</div>
+                <div style={{ fontSize:14 }}>Créez un dossier pour commencer</div>
+              </div>
+            ):(
+              <div style={{ display:"flex", gap:18, flexWrap:"wrap" }}>
+                {combattants.map(cb=><CombattantCard key={cb.id} cb={cb} onClick={()=>setSelId(cb.id)} onDelete={()=>delCb(cb.id)} />)}
+              </div>
+            )}
+          </>
+        ):current?<CombattantView cb={current} onUpdate={updCb} onBack={()=>setSelId(null)} toast={toast} />:null}
+      </div>
+    </div>
+  </>;
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+```
+
+  </script>
+</body>
+</html>
